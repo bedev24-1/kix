@@ -112,19 +112,27 @@ export function FormulaireTournoi({
           />
           {/* Une liste de tailles courantes, mais toute autre se tape : 88, 40…
               Le moteur complète le tableau par des exemptions. */}
-          <Field
-            label="Joueurs au tableau"
-            name="size"
-            type="number"
-            min={2}
-            max={TAILLE_MAX}
-            list="tailles-tableau"
-            defaultValue={tournoi?.tailleVoulue ?? tournoi?.size ?? 16}
-            hint={`Choisis ou tape un nombre, jusqu'à ${TAILLE_MAX}.`}
-          />
-          <datalist id="tailles-tableau">
-            {TAILLES.map((n) => <option key={n} value={n} />)}
-          </datalist>
+          {tournoi?.status === "encours" ? (
+            <p className="text-[13px] text-muted">
+              Joueurs au tableau : {tournoi.size}. Le tableau est lancé : sa taille se refait depuis la console, tant qu&apos;aucun match n&apos;a commencé.
+            </p>
+          ) : (
+            <>
+              <Field
+                label="Joueurs au tableau"
+                name="size"
+                type="number"
+                min={2}
+                max={TAILLE_MAX}
+                list="tailles-tableau"
+                defaultValue={tournoi?.tailleVoulue ?? tournoi?.size ?? 16}
+                hint={`Choisis ou tape un nombre, jusqu'à ${TAILLE_MAX}.`}
+              />
+              <datalist id="tailles-tableau">
+                {TAILLES.map((n) => <option key={n} value={n} />)}
+              </datalist>
+            </>
+          )}
           {/* Mixte : le nombre exact de places de chacun. Le tableau en est la
               somme, et les candidatures s'arrêtent quand un côté est plein. */}
           <Field
@@ -378,7 +386,7 @@ export function ListeTournois({ lignes, base }: { lignes: LigneTournoi[]; base: 
               </Chip>
             ) : null}
             {tournament.parentId ? <span className="text-[11px] text-muted">tableau ajouté</span> : null}
-            <EtatTournoi id={tournament.id} status={tournament.status} acceptes={Number(acceptes)} />
+            <EtatTournoi id={tournament.id} status={tournament.status} acceptes={Number(acceptes)} taille={tournament.size} />
           </div>
         </Card>
       ))}

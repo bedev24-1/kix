@@ -184,6 +184,7 @@ export async function ConsoleTournoi({
             tableauOuvert={lance && duels.length > 0}
             prepare={prepare}
             peutAnnuler={lance && !commence}
+            taille={tournoi.size}
           />
           {retour.startsWith("/admin/") &&
           tournoi.category === "mixte" &&

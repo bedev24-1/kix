@@ -2542,7 +2542,9 @@ export async function saveTournament(formData: FormData) {
 
   const tournoiId = id || repris?.id || uid();
   if (id) {
-    await db.update(tournaments).set(values).where(eq(tournaments.id, id));
+    // Un tournoi lancé garde sa taille : elle se change depuis la console, tant qu'aucun match n'a commencé.
+    const lance = (await db.select({ status: tournaments.status }).from(tournaments).where(eq(tournaments.id, id)).limit(1))[0]?.status === "encours";
+    await db.update(tournaments).set(lance ? { ...values, size: undefined, tailleVoulue: undefined } : values).where(eq(tournaments.id, id));
     // Un tirage préparé suit les réglages : simple ou double, taille, format.
     const { rafraichirLeTirage } = await import("@/lib/tournaments");
     await rafraichirLeTirage(id);
@@ -3054,6 +3056,35 @@ export async function encaisserAuGuichet(playerId: string) {
   revalidatePath("/gerant/tournois");
   revalidatePath("/admin/tournois");
   return { ok: true as const };
+}
+
+/**
+ * Changer la taille du tableau après le lancement, tant qu'aucun match n'a
+ * commencé. Le tableau est refait avec les mêmes joueurs ; les retenus sont prévenus.
+ */
+export async function changerTailleTableau(tournamentId: string, taille: number) {
+  const o = await organisateurDe(tournamentId);
+  if (!o) return { ok: false as const, error: "Tournoi introuvable." };
+  const { changerTailleLancee } = await import("@/lib/tournaments");
+  const res = await changerTailleLancee(tournamentId, Math.min(TAILLE_MAX, Math.max(2, Math.floor(taille))));
+  if (!res.ok) return res;
+
+  const retenus = await db
+    .select({ userId: tournamentPlayers.userId })
+    .from(tournamentPlayers)
+    .where(and(eq(tournamentPlayers.tournamentId, tournamentId), eq(tournamentPlayers.status, "accepte")));
+  for (const j of retenus) {
+    await notify(
+      j.userId,
+      `Tableau refait · ${o.t.title}`,
+      `Le tableau compte désormais ${res.size} places. Le nouveau tirage est en ligne.`,
+      "event",
+      `/app/tournois/${o.t.slug}`,
+    );
+  }
+  await resumerTableaux(o.t.parentId ?? o.t.id);
+  revaliderTournoi(o.t.slug);
+  return { ok: true as const, size: res.size };
 }
 
 /**

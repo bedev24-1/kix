@@ -305,9 +305,10 @@ async function creerPhaseFinale(
   db: Db,
   t: typeof tournaments.$inferSelect,
   classes: (string | null)[],
-  brouillon?: { taille: number },
+  mise?: { taille: number; brouillon?: boolean },
 ): Promise<number> {
-  const taille = brouillon?.taille ?? taillePlateau(classes.length);
+  const taille = mise?.taille ?? taillePlateau(classes.length);
+  const brouillon = Boolean(mise?.brouillon);
   const tours = nombreDeTours(taille);
 
   if (t.elimination !== "double") {
@@ -434,7 +435,7 @@ async function refaireArbre(db: Db, t: typeof tournaments.$inferSelect) {
   const parRang: (string | null)[] = Array.from({ length: taille }, () => null);
   for (const p of places) if (p.seed) parRang[p.seed - 1] = p.id;
   await db.delete(tournamentMatches).where(eq(tournamentMatches.tournamentId, t.id));
-  const n = await creerPhaseFinale(db, t, parRang, { taille });
+  const n = await creerPhaseFinale(db, t, parRang, { taille, brouillon: true });
   if (taille !== t.size) {
     await db.update(tournaments).set({ size: taille, tailleVoulue: t.tailleVoulue ?? t.size }).where(eq(tournaments.id, t.id));
   }
@@ -672,6 +673,38 @@ export async function annulerLeLancement(
     .set({ status: "complet", size: t.tailleVoulue ?? t.size, tailleVoulue: null })
     .where(eq(tournaments.id, tournamentId));
   return { ok: true };
+}
+
+/**
+ * Changer la taille du tableau d'un tournoi lancé, tant qu'aucun match n'a
+ * commencé. Le tableau est refait avec les mêmes joueurs, dans le même ordre de
+ * têtes de série. Une taille trop petite pour les retenus monte à celle qui les
+ * contient : dix joueurs jouent un tableau de seize, six places en exemption.
+ */
+export async function changerTailleLancee(
+  db: Db,
+  tournamentId: string,
+  tailleVoulue: number,
+): Promise<{ ok: true; size: number; joueurs: number } | { ok: false; error: string }> {
+  const t = (await db.select().from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1))[0];
+  if (!t) return { ok: false, error: "Tournoi introuvable." };
+  if (t.status !== "encours") return { ok: false, error: "Le tournoi n'est pas lancé : sa taille se règle dans le formulaire." };
+  if (t.format === "poules") return { ok: false, error: "En poules, le tableau final se taille à son ouverture." };
+  if (await jeuDejaCommence(db, tournamentId)) {
+    return { ok: false, error: "Un match a déjà commencé : la taille ne peut plus changer." };
+  }
+
+  const retenus = (await lesRetenus(db, tournamentId)).sort((a, b) => (a.player.seed ?? 1e9) - (b.player.seed ?? 1e9));
+  if (retenus.length < 2) return { ok: false, error: "Il faut au moins deux joueurs retenus au tableau." };
+
+  const taille = puissance(Math.max(tailleVoulue, retenus.length));
+  const classes = retenus.map((r) => r.player.id);
+  await Promise.all(classes.map((id, i) => db.update(tournamentPlayers).set({ seed: i + 1 }).where(eq(tournamentPlayers.id, id))));
+
+  await db.delete(tournamentMatches).where(eq(tournamentMatches.tournamentId, tournamentId));
+  await creerPhaseFinale(db, t, classes, { taille });
+  await db.update(tournaments).set({ size: taille, tailleVoulue: taille }).where(eq(tournaments.id, tournamentId));
+  return { ok: true, size: taille, joueurs: classes.length };
 }
 
 /** Poser un joueur — ou une absence — sur un côté d'un duel, puis voir si ce duel se résout seul. */

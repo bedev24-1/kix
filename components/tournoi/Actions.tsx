@@ -9,6 +9,7 @@ import {
   ajouterArbitreTournoi,
   ajouterCandidature,
   annulerLancement,
+  changerTailleTableau,
   chercherPourCandidature,
   deciderCandidat,
   convertirTournoiMixte,
@@ -69,6 +70,7 @@ export function EtatTournoi({
   tableauOuvert = false,
   prepare = false,
   peutAnnuler = false,
+  taille,
 }: {
   id: string;
   status: string;
@@ -81,6 +83,8 @@ export function EtatTournoi({
   prepare?: boolean;
   /** Lancé, mais aucun match n'a commencé : le lancement peut encore être annulé. */
   peutAnnuler?: boolean;
+  /** Les places du tableau, réglables tant qu'aucun match n'a commencé. */
+  taille: number;
 }) {
   const { faire, pending } = useGeste();
   const fige = status === "encours" || status === "termine";
@@ -171,6 +175,8 @@ export function EtatTournoi({
         </Bouton>
       ) : null}
 
+      {status === "encours" && peutAnnuler ? <TailleDuTableau id={id} taille={taille} /> : null}
+
       {avantLancement && acceptes === 0 ? (
         <span className="text-[12px] text-muted">
           {status === "brouillon" ? "Ouvre les candidatures puis retiens au moins un joueur pour tirer au sort." : "Retiens au moins un joueur pour tirer au sort."}
@@ -199,6 +205,47 @@ export function EtatTournoi({
           Annuler
         </Bouton>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Les places du tableau, réglables après le lancement tant qu'aucun match n'a
+ * commencé. Un nombre qui n'est pas une puissance de deux monte à la suivante :
+ * c'est la seule forme que prend un tableau à élimination directe.
+ */
+function TailleDuTableau({ id, taille }: { id: string; taille: number }) {
+  const { faire, pending } = useGeste();
+  const champ = useId();
+  const [valeur, setValeur] = useState(String(taille));
+  const nombre = Math.floor(Number(valeur));
+  const valide = Number.isFinite(nombre) && nombre >= 2;
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <label htmlFor={champ} className="text-[12px] text-muted">
+        Places du tableau
+      </label>
+      <input
+        id={champ}
+        type="number"
+        inputMode="numeric"
+        min={2}
+        value={valeur}
+        onChange={(e) => setValeur(e.target.value)}
+        className="h-10 w-20 rounded-full border border-line bg-surface-2 px-3 text-center text-[14px] font-semibold tabular-nums"
+      />
+      <Bouton
+        pending={pending}
+        onClick={() => {
+          if (!valide) return;
+          if (!window.confirm(`Refaire le tableau à ${nombre} places ? Les matchs repartent avec les mêmes joueurs, et les retenus sont prévenus.`)) return;
+          faire(() => changerTailleTableau(id, nombre), "Tableau refait", "Les retenus sont prévenus. Les places libres deviennent des exemptions.");
+        }}
+      >
+        Appliquer
+      </Bouton>
+      <span className="text-[12px] text-muted">Arrondi à la puissance de deux suivante (12 devient 16).</span>
     </div>
   );
 }
