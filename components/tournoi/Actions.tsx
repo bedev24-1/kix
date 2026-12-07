@@ -1,12 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { Spinner } from "@/components/ui/Spinner";
 import { useSnackbar } from "@/components/ui/Snackbar";
 import { CheckIcon, TrophyIcon } from "@/components/icons";
 import {
   ajouterArbitreTournoi,
+  ajouterCandidature,
+  annulerLancement,
+  chercherPourCandidature,
   deciderCandidat,
   convertirTournoiMixte,
   demarrerTournoi,
@@ -65,6 +68,7 @@ export function EtatTournoi({
   poulesFinies = false,
   tableauOuvert = false,
   prepare = false,
+  peutAnnuler = false,
 }: {
   id: string;
   status: string;
@@ -75,6 +79,8 @@ export function EtatTournoi({
   tableauOuvert?: boolean;
   /** Le tirage est préparé (arbre ou poules construits) mais pas lancé. */
   prepare?: boolean;
+  /** Lancé, mais aucun match n'a commencé : le lancement peut encore être annulé. */
+  peutAnnuler?: boolean;
 }) {
   const { faire, pending } = useGeste();
   const fige = status === "encours" || status === "termine";
@@ -153,6 +159,18 @@ export function EtatTournoi({
         </>
       ) : null}
 
+      {status === "encours" && peutAnnuler ? (
+        <Bouton
+          pending={pending}
+          onClick={() => {
+            if (!window.confirm("Annuler le lancement ? Le tableau est effacé et repart de zéro. Candidatures, décisions et réglages sont conservés. Les joueurs retenus seront prévenus.")) return;
+            faire(() => annulerLancement(id), "Lancement annulé", "Le tirage se refait à partir des joueurs retenus.");
+          }}
+        >
+          Annuler le lancement
+        </Bouton>
+      ) : null}
+
       {avantLancement && acceptes === 0 ? (
         <span className="text-[12px] text-muted">
           {status === "brouillon" ? "Ouvre les candidatures puis retiens au moins un joueur pour tirer au sort." : "Retiens au moins un joueur pour tirer au sort."}
@@ -180,6 +198,75 @@ export function EtatTournoi({
         >
           Annuler
         </Bouton>
+      ) : null}
+    </div>
+  );
+}
+
+type JoueurTrouve = { id: string; nom: string; code: string | null; points: number };
+
+/**
+ * Ouvrir une candidature à la main : l'organisateur cherche un joueur inscrit
+ * et le dépose au tableau. Elle arrive en attente, comme une candidature en ligne.
+ */
+export function AjouterCandidature({ tournamentId }: { tournamentId: string }) {
+  const { faire, pending } = useGeste();
+  const champId = useId();
+  const [terme, setTerme] = useState("");
+  const [trouves, setTrouves] = useState<JoueurTrouve[] | null>(null);
+  const [recherche, rechercher] = useTransition();
+
+  const chercher = () =>
+    rechercher(async () => {
+      setTrouves(await chercherPourCandidature(terme));
+    });
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-panel border border-dashed border-line p-3.5">
+      <span className="text-[13px] font-semibold">Ajouter une candidature</span>
+      <p className="text-[12px] text-muted">
+        Cherche un joueur par nom, code ou téléphone. Sa candidature arrive en attente : tu la retiens ensuite comme les autres.
+      </p>
+      <div className="flex gap-2">
+        <label htmlFor={champId} className="sr-only">
+          Nom, code ou téléphone du joueur
+        </label>
+        <input
+          id={champId}
+          type="text"
+          value={terme}
+          onChange={(e) => setTerme(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) chercher();
+          }}
+          className="h-11 min-w-0 grow rounded-none border border-line bg-surface px-3 text-[13px] text-ink"
+        />
+        <Bouton pending={recherche} onClick={chercher}>
+          Chercher
+        </Bouton>
+      </div>
+      {trouves ? (
+        trouves.length ? (
+          <ul className="flex flex-col gap-1.5">
+            {trouves.map((j) => (
+              <li key={j.id} className="flex items-center justify-between gap-2 text-[13px]">
+                <span className="min-w-0 truncate">
+                  {j.nom} <span className="text-muted">· {j.code ? `code ${j.code} · ` : ""}{j.points} pts</span>
+                </span>
+                <Bouton
+                  accent
+                  petit
+                  pending={pending}
+                  onClick={() => faire(() => ajouterCandidature(tournamentId, j.id), "Candidature ajoutée", j.nom)}
+                >
+                  Ajouter
+                </Bouton>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[12px] text-muted">Aucun joueur trouvé.</p>
+        )
       ) : null}
     </div>
   );

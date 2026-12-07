@@ -8,7 +8,7 @@ import { publierReservation } from "@/lib/partenaires";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { and, desc, eq, gt, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, ilike, inArray, lt, ne, or, sql } from "drizzle-orm";
 import type { Match, User } from "@/db";
 import {
   db,
@@ -2489,6 +2489,7 @@ export async function saveTournament(formData: FormData) {
           16,
       ),
     ),
+    tailleVoulue: null,
     category: CATEGORIES[str(formData, "category")] ? str(formData, "category") : "open",
     placesHommes: Math.max(0, num(formData, "placesHommes")),
     placesDames: Math.max(0, num(formData, "placesDames")),
@@ -3099,6 +3100,105 @@ export async function demarrerTournoi(tournamentId: string) {
   await attribuerLesArbitres(tournamentId);
   revaliderTournoi(t.slug);
   return res;
+}
+
+/**
+ * Annuler le lancement tant qu'aucun match n'a commencé : le tableau repart de
+ * zéro. Les candidatures restent ; les joueurs retenus sont prévenus.
+ */
+export async function annulerLancement(tournamentId: string) {
+  const o = await organisateurDe(tournamentId);
+  if (!o) return { ok: false as const, error: "Tournoi introuvable." };
+  const { annulerLeLancement } = await import("@/lib/tournaments");
+  const res = await annulerLeLancement(tournamentId);
+  if (!res.ok) return res;
+
+  const retenus = await db
+    .select({ userId: tournamentPlayers.userId })
+    .from(tournamentPlayers)
+    .where(and(eq(tournamentPlayers.tournamentId, tournamentId), eq(tournamentPlayers.status, "accepte")));
+  for (const j of retenus) {
+    await notify(
+      j.userId,
+      `Lancement annulé · ${o.t.title}`,
+      "Le tableau repart de zéro. Tu restes retenu : ta place sera tirée à nouveau.",
+      "event",
+      `/app/tournois/${o.t.slug}`,
+    );
+  }
+  revaliderTournoi(o.t.slug);
+  return res;
+}
+
+/** Chercher un joueur pour lui ouvrir une candidature à la main. Réservé à l'administration et aux gérants. */
+export async function chercherPourCandidature(terme: string) {
+  await requireRole("admin", "manager");
+  const motif = `%${terme.trim().slice(0, 60)}%`;
+  if (motif.length < 4) return [];
+  return db
+    .select({ id: users.id, nom: users.name, code: users.code, points: users.points })
+    .from(users)
+    .where(
+      and(
+        eq(users.role, "client"),
+        or(ilike(users.name, motif), ilike(users.code, motif), ilike(users.phone, motif)),
+      ),
+    )
+    .limit(8);
+}
+
+/**
+ * Ouvrir une candidature à la main pour un joueur inscrit. Mêmes règles que
+ * pour une candidature en ligne (sexe, niveau minimum) ; elle arrive en attente
+ * et se retient ensuite comme les autres. Refusé une fois le tournoi lancé.
+ */
+export async function ajouterCandidature(tournamentId: string, userId: string) {
+  const o = await organisateurDe(tournamentId);
+  if (!o) return { ok: false as const, error: "Tournoi introuvable." };
+  const { t } = o;
+  if (!["brouillon", "inscriptions", "complet"].includes(t.status)) {
+    return { ok: false as const, error: "Le tournoi est lancé ou clos. Annule le lancement pour y ajouter un candidat." };
+  }
+  const joueur = (await db.select().from(users).where(eq(users.id, userId)).limit(1))[0];
+  if (!joueur || joueur.role !== "client") return { ok: false as const, error: "Joueur introuvable." };
+
+  const refus = refusDeSexe(t.category, joueur.sexe);
+  if (refus) return { ok: false as const, error: refus };
+  if (t.minLevel > 0) {
+    const { niveauDe, nomDuNiveau } = await import("@/lib/niveaux");
+    if (niveauDe(joueur.points) < t.minLevel) {
+      return { ok: false as const, error: `Ce tournoi est réservé aux ${nomDuNiveau(t.minLevel)}s et plus.` };
+    }
+  }
+
+  const deja = (
+    await db
+      .select({ id: tournamentPlayers.id, status: tournamentPlayers.status })
+      .from(tournamentPlayers)
+      .where(and(eq(tournamentPlayers.tournamentId, tournamentId), eq(tournamentPlayers.userId, userId)))
+      .limit(1)
+  )[0];
+  if (deja && deja.status !== "retire") {
+    return {
+      ok: false as const,
+      error: deja.status === "accepte" ? "Ce joueur est déjà retenu." : "Ce joueur a déjà une candidature.",
+    };
+  }
+
+  const champs = {
+    nickname: joueur.name,
+    phone: joueur.phone,
+    level: "intermediaire",
+    note: "",
+    fee: t.entryFee,
+    status: "candidat",
+    payment: "impaye",
+  };
+  if (deja) await db.update(tournamentPlayers).set(champs).where(eq(tournamentPlayers.id, deja.id));
+  else await db.insert(tournamentPlayers).values({ ...champs, id: uid(), tournamentId, userId });
+
+  revaliderTournoi(t.slug);
+  return { ok: true as const };
 }
 
 /** Tirage préparé : poser un joueur sur une place libre (rang de l'arbre ou poule). */

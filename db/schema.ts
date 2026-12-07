@@ -364,7 +364,13 @@ export const tournaments = mb.table("tournaments", {
   groupSize: integer("group_size").notNull().default(4),
   qualifiers: integer("qualifiers").notNull().default(2),
   /** Nombre de places au tableau : 8, 16, 32… Les manquants deviennent des exemptions. */
-  size: integer("size").notNull().default(16),
+    size: integer("size").notNull().default(16),
+    /**
+     * La taille saisie par l'organisateur, mise de côté quand le lancement ou
+     * le tirage la change. Annuler le lancement la rend ; enregistrer le
+     * formulaire la remet à zéro, le réglage saisi faisant alors foi.
+     */
+    tailleVoulue: integer("taille_voulue"),
   /** open | hommes | dames | mixte | juniors | veterans — voir CATEGORIES. */
   category: text("category").notNull().default("open"),
   /** Tableau mixte : les places réservées à chacun. 0 = pas de quota. */

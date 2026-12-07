@@ -435,7 +435,9 @@ async function refaireArbre(db: Db, t: typeof tournaments.$inferSelect) {
   for (const p of places) if (p.seed) parRang[p.seed - 1] = p.id;
   await db.delete(tournamentMatches).where(eq(tournamentMatches.tournamentId, t.id));
   const n = await creerPhaseFinale(db, t, parRang, { taille });
-  if (taille !== t.size) await db.update(tournaments).set({ size: taille }).where(eq(tournaments.id, t.id));
+  if (taille !== t.size) {
+    await db.update(tournaments).set({ size: taille, tailleVoulue: t.tailleVoulue ?? t.size }).where(eq(tournaments.id, t.id));
+  }
   return n;
 }
 
@@ -621,11 +623,55 @@ export async function lancerLeTournoi(
     resserre = taillePlateau(classes.length) < t.size;
     await db.delete(tournamentMatches).where(eq(tournamentMatches.tournamentId, tournamentId));
     await creerPhaseFinale(db, t, classes);
-    await db.update(tournaments).set({ size: taillePlateau(classes.length) }).where(eq(tournaments.id, tournamentId));
+    await db
+      .update(tournaments)
+      .set({ size: taillePlateau(classes.length), tailleVoulue: t.tailleVoulue ?? t.size })
+      .where(eq(tournaments.id, tournamentId));
   }
 
   await db.update(tournaments).set({ status: "encours" }).where(eq(tournaments.id, tournamentId));
   return { ok: true, joueurs: classes.length, resserre };
+}
+
+/** Un duel a commencé : une partie est lancée sur une table, ou un score est saisi. Une exemption n'a pas commencé. */
+export async function jeuDejaCommence(db: Db, tournamentId: string): Promise<boolean> {
+  const duels = await db
+    .select({
+      status: tournamentMatches.status,
+      matchId: tournamentMatches.matchId,
+      scoreA: tournamentMatches.scoreA,
+      scoreB: tournamentMatches.scoreB,
+    })
+    .from(tournamentMatches)
+    .where(eq(tournamentMatches.tournamentId, tournamentId));
+  return duels.some((d) => d.status === "encours" || d.status === "termine" || d.matchId !== null || d.scoreA > 0 || d.scoreB > 0);
+}
+
+/**
+ * Annuler le lancement, tant qu'aucun match n'a commencé : le tableau et les
+ * poules sont effacés, les rangs repartent de zéro. Candidatures, décisions,
+ * réglages et taille saisie restent — la taille d'avant le lancement est rendue.
+ */
+export async function annulerLeLancement(
+  db: Db,
+  tournamentId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const t = (await db.select().from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1))[0];
+  if (!t) return { ok: false, error: "Tournoi introuvable." };
+  if (t.status !== "encours") return { ok: false, error: "Le tournoi n'est pas lancé." };
+  if (await jeuDejaCommence(db, tournamentId)) {
+    return { ok: false, error: "Un match a déjà commencé : le lancement ne peut plus être annulé." };
+  }
+
+  await db.delete(tournamentMatches).where(eq(tournamentMatches.tournamentId, tournamentId));
+  await db.update(tournamentPlayers).set({ seed: null, groupe: null }).where(eq(tournamentPlayers.tournamentId, tournamentId));
+  // Les candidatures closes au lancement restent closes : le tirage se refait,
+  // et l'organisateur rouvre les candidatures s'il le souhaite.
+  await db
+    .update(tournaments)
+    .set({ status: "complet", size: t.tailleVoulue ?? t.size, tailleVoulue: null })
+    .where(eq(tournaments.id, tournamentId));
+  return { ok: true };
 }
 
 /** Poser un joueur — ou une absence — sur un côté d'un duel, puis voir si ce duel se résout seul. */

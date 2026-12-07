@@ -119,7 +119,7 @@ export function FormulaireTournoi({
             min={2}
             max={TAILLE_MAX}
             list="tailles-tableau"
-            defaultValue={tournoi?.size ?? 16}
+            defaultValue={tournoi?.tailleVoulue ?? tournoi?.size ?? 16}
             hint={`Choisis ou tape un nombre, jusqu'à ${TAILLE_MAX}.`}
           />
           <datalist id="tailles-tableau">

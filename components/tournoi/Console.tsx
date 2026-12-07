@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { BadgeCertifie } from "@/components/ui/BadgeCertifie";
 import {
+  AjouterCandidature,
   DecisionCandidat,
   BoutonFeuille,
   DesignationDuel,
@@ -25,6 +26,7 @@ import {
   getBracket,
   getDuelsDePoule,
   getPlayers,
+  jeuDejaCommence,
   nomsDuTableau,
   poulesTerminees,
   tourEnCours,
@@ -59,7 +61,7 @@ export async function ConsoleTournoi({
   salles?: { value: string; label: string }[];
 }) {
   const enPoules = tournoi.format === "poules";
-  const [joueurs, duels, poules, finies, noms, jumeau, arbitres, tableauxEnfants] = await Promise.all([
+  const [joueurs, duels, poules, finies, noms, jumeau, arbitres, tableauxEnfants, commence] = await Promise.all([
     getPlayers(tournoi.id),
     getBracket(tournoi.id),
     enPoules ? getDuelsDePoule(tournoi.id) : Promise.resolve([]),
@@ -76,6 +78,7 @@ export async function ConsoleTournoi({
           .where(eq(matchOfficials.eventId, tournoi.eventId))
       : Promise.resolve([] as { id: string; nom: string }[]),
     db.select({ id: tournaments.id }).from(tournaments).where(eq(tournaments.parentId, tournoi.id)).limit(1),
+    jeuDejaCommence(tournoi.id),
   ]);
 
   const candidats = joueurs.filter((j) => j.player.status === "candidat");
@@ -180,6 +183,7 @@ export async function ConsoleTournoi({
             poulesFinies={finies}
             tableauOuvert={lance && duels.length > 0}
             prepare={prepare}
+            peutAnnuler={lance && !commence}
           />
           {retour.startsWith("/admin/") &&
           tournoi.category === "mixte" &&
@@ -316,6 +320,10 @@ export async function ConsoleTournoi({
         <h2 className="text-[15px] font-semibold">
           Candidatures {candidats.length > 0 ? `· ${candidats.length} à traiter` : ""}
         </h2>
+
+        {["brouillon", "inscriptions", "complet"].includes(tournoi.status) ? (
+          <AjouterCandidature tournamentId={tournoi.id} />
+        ) : null}
 
         {joueurs.length === 0 ? (
           <Card tone="dashed" shape="panel" className="px-5 py-8 text-center text-[13px] text-muted">

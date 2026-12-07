@@ -470,6 +470,13 @@
       "when": 1790704803000,
       "tag": "0066_reservation-caisse-partenaires",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1790790000000,
+      "tag": "0067_annulation-lancement",
+      "breakpoints": true
     }
   ]
 }
